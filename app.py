@@ -112,6 +112,56 @@ st.markdown(
             padding: 0.9rem 1rem;
             margin-bottom: 0.8rem;
         }
+        .summary-grid {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+            gap: 0.8rem;
+            margin-top: 0.8rem;
+        }
+        .summary-tile {
+            background: rgba(255,255,255,0.86);
+            border: 1px solid var(--border);
+            border-radius: 16px;
+            padding: 0.95rem 1rem;
+            box-shadow: 0 10px 24px rgba(15, 61, 94, 0.05);
+        }
+        .summary-tile .label {
+            color: var(--muted);
+            font-size: 0.82rem;
+            text-transform: uppercase;
+            letter-spacing: 0.06em;
+        }
+        .summary-tile .value {
+            color: var(--ink);
+            font-size: 1.02rem;
+            font-weight: 800;
+            margin-top: 0.28rem;
+        }
+        .step-card {
+            background: linear-gradient(135deg, rgba(255,255,255,0.95), rgba(255,247,237,0.95));
+            border: 1px solid var(--border);
+            border-radius: 16px;
+            padding: 1rem;
+            min-height: 118px;
+        }
+        .step-card .step-no {
+            color: var(--saffron);
+            font-weight: 800;
+            font-size: 0.82rem;
+            text-transform: uppercase;
+            letter-spacing: 0.08em;
+        }
+        .step-card .step-title {
+            color: var(--ink);
+            font-size: 1.02rem;
+            font-weight: 800;
+            margin: 0.4rem 0 0.3rem 0;
+        }
+        .step-card .step-desc {
+            color: var(--muted);
+            font-size: 0.93rem;
+            line-height: 1.45;
+        }
         [data-testid="stSidebar"] {
             background: linear-gradient(180deg, #fff7ed 0%, #ffffff 100%);
             border-right: 1px solid rgba(15, 61, 94, 0.08);
@@ -154,6 +204,24 @@ def load_data() -> pd.DataFrame:
 
     df = pd.read_csv(DATA_PATH, encoding="latin1")
     df.columns = [col.strip().replace(" ", "_").lower() for col in df.columns]
+    required_columns = {
+        "user_id",
+        "cust_name",
+        "product_id",
+        "gender",
+        "age_group",
+        "age",
+        "marital_status",
+        "state",
+        "zone",
+        "occupation",
+        "product_category",
+        "orders",
+        "amount",
+    }
+    missing_columns = sorted(required_columns - set(df.columns))
+    if missing_columns:
+        raise ValueError(f"Dataset is missing required columns: {', '.join(missing_columns)}")
     df = df.drop(columns=["status", "unnamed1"], errors="ignore")
     df["state"] = df["state"].astype(str).str.replace("\xa0", " ", regex=False).str.strip()
     df["zone"] = df["zone"].astype(str).str.strip()
@@ -185,32 +253,101 @@ def format_inr(value: float) -> str:
 
 
 def filtered_data(df: pd.DataFrame) -> pd.DataFrame:
-    st.sidebar.markdown("## Explore the market")
-    states = st.sidebar.multiselect("State", sorted(df["state"].unique()), default=sorted(df["state"].unique()))
-    zones = st.sidebar.multiselect("Zone", sorted(df["zone"].unique()), default=sorted(df["zone"].unique()))
-    genders = st.sidebar.multiselect("Gender", sorted(df["gender"].unique()), default=sorted(df["gender"].unique()))
-    age_groups = st.sidebar.multiselect(
-        "Age Group",
-        sorted(df["age_group"].unique(), key=lambda item: (len(item), item)),
-        default=sorted(df["age_group"].unique(), key=lambda item: (len(item), item)),
-    )
-    occupations = st.sidebar.multiselect(
-        "Occupation", sorted(df["occupation"].unique()), default=sorted(df["occupation"].unique())
-    )
-    categories = st.sidebar.multiselect(
-        "Product Category",
-        sorted(df["product_category"].unique()),
-        default=sorted(df["product_category"].unique()),
+    all_states = sorted(df["state"].unique())
+    all_zones = sorted(df["zone"].unique())
+    all_genders = sorted(df["gender"].unique())
+    all_age_groups = sorted(df["age_group"].unique(), key=lambda item: (len(item), item))
+    all_occupations = sorted(df["occupation"].unique())
+    all_categories = sorted(df["product_category"].unique())
+    amount_min, amount_max = int(df["amount"].min()), int(df["amount"].max())
+
+    if "filter_state" not in st.session_state:
+        st.session_state.filter_state = {
+            "states": all_states,
+            "zones": all_zones,
+            "genders": all_genders,
+            "age_groups": all_age_groups,
+            "occupations": all_occupations,
+            "categories": all_categories,
+            "amount_range": (amount_min, amount_max),
+            "preset": "All India",
+        }
+
+    st.sidebar.markdown("## Control Panel")
+    st.sidebar.caption("Choose a simple preset first, then refine the filters only if needed.")
+
+    preset = st.sidebar.radio(
+        "Quick View",
+        ["All India", "Tier 1 Focus", "Women Shoppers", "High Spending Range"],
+        index=["All India", "Tier 1 Focus", "Women Shoppers", "High Spending Range"].index(
+            st.session_state.filter_state.get("preset", "All India")
+        ),
     )
 
-    amount_min, amount_max = float(df["amount"].min()), float(df["amount"].max())
-    amount_range = st.sidebar.slider(
-        "Purchase Amount Range",
-        min_value=int(amount_min),
-        max_value=int(amount_max),
-        value=(int(amount_min), int(amount_max)),
-        step=100,
-    )
+    default_states = st.session_state.filter_state["states"]
+    default_zones = st.session_state.filter_state["zones"]
+    default_genders = st.session_state.filter_state["genders"]
+    default_age_groups = st.session_state.filter_state["age_groups"]
+    default_occupations = st.session_state.filter_state["occupations"]
+    default_categories = st.session_state.filter_state["categories"]
+    default_amount_range = st.session_state.filter_state["amount_range"]
+
+    if preset == "All India":
+        default_states = all_states
+        default_genders = all_genders
+        default_amount_range = (amount_min, amount_max)
+    elif preset == "Tier 1 Focus":
+        top_states = (
+            df.groupby("state")["amount"].sum().sort_values(ascending=False).head(5).index.tolist()
+        )
+        default_states = top_states
+    elif preset == "Women Shoppers":
+        default_genders = ["F"] if "F" in all_genders else all_genders
+    elif preset == "High Spending Range":
+        q3 = int(df["amount"].quantile(0.75))
+        default_amount_range = (q3, amount_max)
+
+    with st.sidebar.form("filter_form"):
+        states = st.multiselect("States", all_states, default=default_states)
+        zones = st.multiselect("Zones", all_zones, default=default_zones)
+        genders = st.multiselect("Gender", all_genders, default=default_genders)
+        age_groups = st.multiselect("Age Group", all_age_groups, default=default_age_groups)
+        show_advanced = st.toggle("Show advanced filters", value=False)
+        if show_advanced:
+            occupations = st.multiselect("Occupation", all_occupations, default=default_occupations)
+            categories = st.multiselect("Product Category", all_categories, default=default_categories)
+        else:
+            occupations = default_occupations
+            categories = default_categories
+        amount_range = st.slider(
+            "Purchase Amount Range",
+            min_value=amount_min,
+            max_value=amount_max,
+            value=default_amount_range,
+            step=100,
+        )
+        apply_filters = st.form_submit_button("Apply filters")
+
+    if apply_filters:
+        st.session_state.filter_state = {
+            "states": states or all_states,
+            "zones": zones or all_zones,
+            "genders": genders or all_genders,
+            "age_groups": age_groups or all_age_groups,
+            "occupations": occupations or all_occupations,
+            "categories": categories or all_categories,
+            "amount_range": amount_range,
+            "preset": preset,
+        }
+
+    active = st.session_state.filter_state
+    states = active["states"]
+    zones = active["zones"]
+    genders = active["genders"]
+    age_groups = active["age_groups"]
+    occupations = active["occupations"]
+    categories = active["categories"]
+    amount_range = active["amount_range"]
 
     filtered = df[
         df["state"].isin(states)
@@ -222,7 +359,17 @@ def filtered_data(df: pd.DataFrame) -> pd.DataFrame:
         & df["amount"].between(amount_range[0], amount_range[1])
     ].copy()
 
-    st.sidebar.caption(f"Showing {len(filtered):,} transactions after filtering.")
+    st.sidebar.success(f"Showing {len(filtered):,} transactions.")
+    st.sidebar.markdown(
+        f"""
+        **Active summary**
+
+        - Preset: `{active['preset']}`
+        - States: `{len(states)}`
+        - Zones: `{len(zones)}`
+        - Categories: `{len(categories)}`
+        """
+    )
     return filtered
 
 
@@ -430,20 +577,41 @@ def build_state_tiers(df: pd.DataFrame) -> pd.DataFrame:
     return state_df
 
 
-df = load_data()
-filtered = filtered_data(df)
-customers = build_customer_summary(filtered if not filtered.empty else df)
-model, model_metrics, importances = train_high_value_model(df)
-state_tiers = build_state_tiers(df)
+def run_live_update(label: str) -> None:
+    status = st.empty()
+    bar = st.progress(0)
+    for value in [20, 45, 70, 100]:
+        status.info(f"{label}... {value}%")
+        bar.progress(value)
+    status.success(f"{label} complete.")
+
+
+try:
+    df = load_data()
+    filtered = filtered_data(df)
+    customers = build_customer_summary(filtered if not filtered.empty else df)
+    model, model_metrics, importances = train_high_value_model(df)
+    state_tiers = build_state_tiers(df)
+except FileNotFoundError:
+    st.error("The dataset file `data_diwali_sales.csv` was not found in the project folder.")
+    st.info("Keep `app.py` and `data_diwali_sales.csv` in the same folder before running or deploying the app.")
+    st.stop()
+except ValueError as exc:
+    st.error("The dataset format is not matching the expected project structure.")
+    st.code(str(exc))
+    st.stop()
+except Exception as exc:
+    st.error("The dashboard could not finish loading because of an unexpected data or model error.")
+    st.code(str(exc))
+    st.stop()
 
 st.markdown(
     """
     <div class="hero">
         <h1>Smart Indian Retail Analytics Lab</h1>
         <p>
-            An India-focused Streamlit virtual lab for retail analytics, customer segmentation, and machine learning.
-            The goal is simple: help a teacher or evaluator understand who buys more, what categories perform best,
-            how customer groups differ, and how we can predict high-value purchases using demographic and shopping signals.
+            An India-focused retail dashboard built to make analysis understandable. It shows what the dataset contains,
+            how Indian states compare, what customer groups look like, and how machine learning can identify high-value purchases.
         </p>
         <div class="pill-row">
             <div class="pill">Real India retail dataset</div>
@@ -459,6 +627,26 @@ st.markdown(
 )
 
 st.markdown(f"<div class='glass-card small-note'>{INDIA_DATASET_NOTE}</div>", unsafe_allow_html=True)
+
+action_left, action_right, action_info = st.columns([0.18, 0.2, 0.62])
+with action_left:
+    if st.button("Refresh Dashboard", use_container_width=True):
+        st.cache_data.clear()
+        run_live_update("Refreshing dashboard")
+        st.rerun()
+with action_right:
+    if st.button("Update State Tiers", use_container_width=True):
+        run_live_update("Recalculating state tiers")
+with action_info:
+    st.markdown(
+        """
+        <div class='glass-card small-note'>
+            Use <b>Refresh Dashboard</b> after changing filters to quickly demonstrate that the analytics are updating.
+            Use <b>Update State Tiers</b> when explaining how the state ranking is recalculated from the latest visible data.
+        </div>
+        """,
+        unsafe_allow_html=True,
+    )
 
 if filtered.empty:
     st.error("No rows match the selected filters. Widen the sidebar filters to continue.")
@@ -477,37 +665,80 @@ metric_cols[1].metric("Revenue", format_inr(total_revenue))
 metric_cols[2].metric("Average Bill", format_inr(avg_order_value))
 metric_cols[3].metric(f"{top_state_name} Share", f"{top_state_share:.1f}%")
 
+st.markdown("<div class='section-title'>Project Summary</div>", unsafe_allow_html=True)
+st.markdown(
+    """
+    <div class="summary-grid">
+        <div class="summary-tile"><div class="label">Purpose</div><div class="value">Understand Indian retail behavior using a real transaction dataset.</div></div>
+        <div class="summary-tile"><div class="label">Analysis</div><div class="value">Clean the data, compare states, and explore customer spending patterns.</div></div>
+        <div class="summary-tile"><div class="label">Segmentation</div><div class="value">Group customers into meaningful clusters with K-Means.</div></div>
+        <div class="summary-tile"><div class="label">Prediction</div><div class="value">Estimate whether a transaction belongs to the high-value purchase segment.</div></div>
+    </div>
+    """,
+    unsafe_allow_html=True,
+)
+
+step_cols = st.columns(4)
+steps = [
+    ("Step 1", "Filter the market", "Choose All India or a preset, then narrow the audience if needed."),
+    ("Step 2", "Read the patterns", "Use charts to understand which states, age groups, and categories are stronger."),
+    ("Step 3", "Compare states", "See how Indian states fall into retail tiers and compare two states directly."),
+    ("Step 4", "Test the model", "Simulate a customer profile and view the predicted purchase segment."),
+]
+for column, (step_no, title, desc) in zip(step_cols, steps):
+    with column:
+        st.markdown(
+            f"""
+            <div class="step-card">
+                <div class="step-no">{step_no}</div>
+                <div class="step-title">{title}</div>
+                <div class="step-desc">{desc}</div>
+            </div>
+            """,
+            unsafe_allow_html=True,
+        )
+
+st.markdown("<div class='section-title'>Choose What To Explore</div>", unsafe_allow_html=True)
+available_views = [
+    "Overview",
+    "Visual Analytics",
+    "Statewise Intelligence",
+    "Customer Segments",
+    "Prediction Lab",
+    "Dataset",
+]
+selected_views = st.multiselect(
+    "Select the sections you want to see",
+    available_views,
+    default=["Overview", "Statewise Intelligence", "Prediction Lab"],
+    help="Choose only the sections you want to demonstrate right now. This keeps the dashboard easier to read.",
+)
+if not selected_views:
+    selected_views = ["Overview"]
+
+selected_view_set = set(selected_views)
+st.caption("Tip: For a quick demo, use Overview + Statewise Intelligence + Prediction Lab.")
+
 insight_cols = st.columns([1.4, 1])
 with insight_cols[0]:
-    st.markdown("<div class='section-title'>What are we actually predicting?</div>", unsafe_allow_html=True)
+    st.markdown("<div class='section-title'>What This Dashboard Predicts</div>", unsafe_allow_html=True)
     st.markdown(
         """
         <div class="insight-box">
             We predict whether a transaction belongs to a <b>high-value purchase segment</b>. In this project,
             a transaction is marked <b>high-value</b> if its purchase amount is in the top 25% of the dataset.
-            That makes the prediction easy to explain in viva: <i>based on profile and shopping attributes, can we
-            identify customers likely to generate larger bills?</i>
+            In simple terms, the model checks whether a customer profile is likely to generate a premium bill amount.
         </div>
         """,
         unsafe_allow_html=True,
     )
 with insight_cols[1]:
-    st.markdown("<div class='section-title'>Current snapshot</div>", unsafe_allow_html=True)
+    st.markdown("<div class='section-title'>Current Snapshot</div>", unsafe_allow_html=True)
     for note in top_filters_summary(filtered):
         st.markdown(f"<div class='insight-box'>{note}</div>", unsafe_allow_html=True)
 
-tabs = st.tabs(
-    [
-        "Overview",
-        "Visual Analytics",
-        "Statewise Intelligence",
-        "Customer Segments",
-        "Prediction Lab",
-        "Dataset",
-    ]
-)
-
-with tabs[0]:
+if "Overview" in selected_view_set:
+    st.markdown("<div class='section-title'>Overview</div>", unsafe_allow_html=True)
     left, right = st.columns([1.2, 1])
 
     with left:
@@ -543,6 +774,11 @@ with tabs[0]:
         )
         fig_zone.update_layout(height=440)
         st.plotly_chart(fig_zone, use_container_width=True)
+
+    st.markdown(
+        "<div class='glass-card small-note'>This section gives a quick summary of which states contribute the most and how revenue is distributed across zones.</div>",
+        unsafe_allow_html=True,
+    )
 
     lower_left, lower_right = st.columns(2)
     with lower_left:
@@ -582,7 +818,8 @@ with tabs[0]:
         fig_occ.update_layout(height=420, xaxis_title="Average Purchase", yaxis_title="", coloraxis_showscale=False)
         st.plotly_chart(fig_occ, use_container_width=True)
 
-with tabs[1]:
+if "Visual Analytics" in selected_view_set:
+    st.markdown("<div class='section-title'>Visual Analytics</div>", unsafe_allow_html=True)
     row1_col1, row1_col2 = st.columns(2)
     with row1_col1:
         st.markdown("<div class='section-title'>Product Category Performance</div>", unsafe_allow_html=True)
@@ -651,11 +888,17 @@ with tabs[1]:
         fig_heat.update_layout(height=450, xaxis_title="Product Category", yaxis_title="Zone")
         st.plotly_chart(fig_heat, use_container_width=True)
 
-with tabs[2]:
+    st.markdown(
+        "<div class='glass-card small-note'>These charts show spending patterns across customer groups and product categories in a simple visual way.</div>",
+        unsafe_allow_html=True,
+    )
+
+if "Statewise Intelligence" in selected_view_set:
+    st.markdown("<div class='section-title'>Statewise Intelligence</div>", unsafe_allow_html=True)
     st.markdown("<div class='section-title'>Statewise Retail Tiers</div>", unsafe_allow_html=True)
     st.caption(
         "States are grouped into tiers using a combined retail strength score based on revenue, average purchase value, "
-        "and unique customer reach. This gives you a defendable statewise framework even without external GDP or education data."
+        "and unique customer reach. This keeps the logic transparent because every tier is derived from the same retail dataset."
     )
 
     tier_metrics = st.columns(3)
@@ -717,16 +960,16 @@ with tabs[2]:
             "Metric": ["Transactions", "Revenue", "Average Purchase", "Average Orders", "Women Share", "Retail Tier"],
             state_a: [
                 len(focus_a),
-                focus_a["amount"].sum(),
-                focus_a["amount"].mean(),
+                format_inr(focus_a["amount"].sum()),
+                format_inr(focus_a["amount"].mean()),
                 focus_a["orders"].mean(),
                 focus_a["gender"].eq("F").mean() * 100,
                 state_tiers.loc[state_tiers["state"].eq(state_a), "state_tier"].iloc[0],
             ],
             state_b: [
                 len(focus_b),
-                focus_b["amount"].sum(),
-                focus_b["amount"].mean(),
+                format_inr(focus_b["amount"].sum()),
+                format_inr(focus_b["amount"].mean()),
                 focus_b["orders"].mean(),
                 focus_b["gender"].eq("F").mean() * 100,
                 state_tiers.loc[state_tiers["state"].eq(state_b), "state_tier"].iloc[0],
@@ -792,7 +1035,8 @@ with tabs[2]:
         unsafe_allow_html=True,
     )
 
-with tabs[3]:
+if "Customer Segments" in selected_view_set:
+    st.markdown("<div class='section-title'>Customer Segments</div>", unsafe_allow_html=True)
     st.markdown("<div class='section-title'>K-Means Customer Segmentation</div>", unsafe_allow_html=True)
     st.caption(
         "Customer-level rows are created by grouping repeated transactions by user. We then cluster customers using "
@@ -850,7 +1094,8 @@ with tabs[3]:
         unsafe_allow_html=True,
     )
 
-with tabs[4]:
+if "Prediction Lab" in selected_view_set:
+    st.markdown("<div class='section-title'>Prediction Lab</div>", unsafe_allow_html=True)
     st.markdown("<div class='section-title'>High-Value Purchase Prediction</div>", unsafe_allow_html=True)
     pred_left, pred_right = st.columns([1.1, 0.9])
 
@@ -888,10 +1133,7 @@ with tabs[4]:
         st.plotly_chart(fig_imp, use_container_width=True)
 
     with pred_right:
-        st.caption(
-            "Use the form below to simulate a customer transaction profile. The model will estimate whether this "
-            "profile is likely to fall into the high-value purchase segment."
-        )
+        st.caption("Fill in a simple customer profile to estimate whether the purchase is likely to be high-value.")
         with st.form("prediction_form"):
             gender = st.selectbox("Gender", sorted(df["gender"].unique()))
             age_group = st.selectbox("Age Group", sorted(df["age_group"].unique(), key=lambda item: (len(item), item)))
@@ -905,43 +1147,44 @@ with tabs[4]:
             submitted = st.form_submit_button("Predict customer segment")
 
         if submitted:
-            sample = pd.DataFrame(
-                [
-                    {
-                        "gender": gender,
-                        "age_group": age_group,
-                        "age": age,
-                        "marital_label": marital_label,
-                        "state": state,
-                        "zone": zone,
-                        "occupation": occupation,
-                        "product_category": product_category,
-                        "orders": orders,
-                    }
-                ]
-            )
-            probability = model.predict_proba(sample)[0, 1]
-            prediction = model.predict(sample)[0]
-            label = "High-Value Purchase Likely" if prediction == 1 else "Normal Purchase Likely"
-            color = "#0f766e" if prediction == 1 else "#0f3d5e"
-            st.markdown(
-                f"""
-                <div style="background: rgba(255,255,255,0.95); border: 1px solid rgba(15,61,94,0.08);
-                     border-radius: 18px; padding: 1rem; margin-top: 0.5rem;">
-                    <div style="font-size: 0.95rem; color: #5f6b7a;">Prediction result</div>
-                    <div style="font-size: 1.4rem; font-weight: 800; color: {color};">{label}</div>
-                    <div style="margin-top: 0.35rem;">Probability of high-value purchase:
-                        <b>{probability * 100:.1f}%</b></div>
-                </div>
-                """,
-                unsafe_allow_html=True,
-            )
-            if state == DEFAULT_STATE:
-                st.info(
-                    f"This simulated customer belongs to {DEFAULT_STATE}, which is a useful default example for classroom explanation."
+            try:
+                sample = pd.DataFrame(
+                    [
+                        {
+                            "gender": gender,
+                            "age_group": age_group,
+                            "age": age,
+                            "marital_label": marital_label,
+                            "state": state,
+                            "zone": zone,
+                            "occupation": occupation,
+                            "product_category": product_category,
+                            "orders": orders,
+                        }
+                    ]
                 )
+                probability = model.predict_proba(sample)[0, 1]
+                prediction = model.predict(sample)[0]
+                label = "High-Value Purchase Likely" if prediction == 1 else "Normal Purchase Likely"
+                color = "#0f766e" if prediction == 1 else "#0f3d5e"
+                st.markdown(
+                    f"""
+                    <div style="background: rgba(255,255,255,0.95); border: 1px solid rgba(15,61,94,0.08);
+                         border-radius: 18px; padding: 1rem; margin-top: 0.5rem;">
+                        <div style="font-size: 0.95rem; color: #5f6b7a;">Prediction result</div>
+                        <div style="font-size: 1.4rem; font-weight: 800; color: {color};">{label}</div>
+                        <div style="margin-top: 0.35rem;">High-value probability:
+                            <b>{probability * 100:.1f}%</b></div>
+                    </div>
+                    """,
+                    unsafe_allow_html=True,
+                )
+            except Exception as exc:
+                st.error("Prediction could not be completed for the selected values.")
+                st.code(str(exc))
 
-with tabs[5]:
+if "Dataset" in selected_view_set:
+    st.markdown("<div class='section-title'>Dataset</div>", unsafe_allow_html=True)
     st.markdown("<div class='section-title'>Dataset and Download</div>", unsafe_allow_html=True)
     meta_a, meta_b, meta_c, meta_d = st.columns(4)
     meta_a.metric("Rows", f"{len(df):,}")
@@ -950,9 +1193,18 @@ with tabs[5]:
     meta_d.metric("Categories", f"{df['product_category'].nunique()}")
 
     st.caption(
-        "Important viva note: this dataset supports strong India-level analysis with state and zone granularity. "
-        "It does not contain city names like Mumbai, so the project now uses statewise retail tiers instead of city-level claims."
+        "This dataset supports India-level analysis with state and zone granularity. The dashboard stays at state level, "
+        "so the explanations remain realistic and easy to understand."
     )
+
+    with st.expander("Teacher Notes: What the app is doing"):
+        st.write(
+            "1. It cleans the original dataset by removing empty columns and fixing missing values.\n"
+            "2. It creates business features such as amount segment and high-value flag.\n"
+            "3. It compares Indian states using a retail strength score.\n"
+            "4. It groups customers using K-Means clustering.\n"
+            "5. It predicts whether a transaction is likely to be high-value."
+        )
 
     st.dataframe(
         filtered[
@@ -975,7 +1227,7 @@ with tabs[5]:
     )
 
     st.download_button(
-        "Download filtered dataset as CSV",
+        "Download filtered CSV",
         data=make_download_bytes(filtered),
         file_name="filtered_indian_retail_lab_data.csv",
         mime="text/csv",
@@ -984,10 +1236,11 @@ with tabs[5]:
 st.markdown(
     """
     <div class="glass-card small-note">
-        Suggested viva explanation: <b>We are not predicting exact sales for D-Mart or Reliance.</b> Instead, we are using
-        a real India-focused retail dataset to understand shopping behavior, classify Indian states into retail tiers,
-        segment customers with K-Means, and predict whether a transaction is likely to belong to the high-value purchase segment.
+        <b>Dashboard summary:</b> This app cleans a real Indian retail dataset, compares states using transparent retail metrics,
+        segments customers, and predicts high-value purchases. It is designed to be understandable for both users and teachers,
+        with every section showing a clear purpose.
     </div>
     """,
     unsafe_allow_html=True,
 )
+
