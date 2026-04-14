@@ -252,6 +252,30 @@ def format_inr(value: float) -> str:
     return f"Rs. {value:,.0f}"
 
 
+def age_bounds_from_group(age_group: str, fallback_min: int, fallback_max: int) -> tuple[int, int]:
+    if age_group == "0-17":
+        return 0, 17
+    if "+" in age_group:
+        start = int(age_group.replace("+", "").strip())
+        return start, fallback_max
+    if "-" in age_group:
+        start, end = age_group.split("-", 1)
+        return int(start.strip()), int(end.strip())
+    return fallback_min, fallback_max
+
+
+def category_benchmark_text(df: pd.DataFrame, category: str, threshold: float) -> str:
+    category_df = df[df["product_category"] == category]
+    if category_df.empty:
+        return "No benchmark is available for this product category."
+    avg_amount = category_df["amount"].mean()
+    high_share = (category_df["amount"] >= threshold).mean() * 100
+    return (
+        f"For {category}, the average bill in this dataset is {format_inr(avg_amount)} and only "
+        f"{high_share:.1f}% of transactions fall into the high-value segment."
+    )
+
+
 def filtered_data(df: pd.DataFrame) -> pd.DataFrame:
     all_states = sorted(df["state"].unique())
     all_zones = sorted(df["zone"].unique())
@@ -732,6 +756,7 @@ with insight_cols[0]:
         """,
         unsafe_allow_html=True,
     )
+    st.caption("Important: this predicts bill value level, not whether a customer is likely to choose a product category.")
 with insight_cols[1]:
     st.markdown("<div class='section-title'>Current Snapshot</div>", unsafe_allow_html=True)
     for note in top_filters_summary(filtered):
@@ -1133,11 +1158,24 @@ if "Prediction Lab" in selected_view_set:
         st.plotly_chart(fig_imp, use_container_width=True)
 
     with pred_right:
-        st.caption("Fill in a simple customer profile to estimate whether the purchase is likely to be high-value.")
+        st.caption(
+            "This section estimates whether the bill is likely to be high-value. It does not predict category preference."
+        )
+        selected_age_group = st.selectbox(
+            "Age Group",
+            sorted(df["age_group"].unique(), key=lambda item: (len(item), item)),
+            key="prediction_age_group",
+        )
+        min_age, max_age = age_bounds_from_group(
+            selected_age_group,
+            int(df["age"].min()),
+            int(df["age"].max()),
+        )
         with st.form("prediction_form"):
             gender = st.selectbox("Gender", sorted(df["gender"].unique()))
-            age_group = st.selectbox("Age Group", sorted(df["age_group"].unique(), key=lambda item: (len(item), item)))
-            age = st.slider("Age", min_value=int(df["age"].min()), max_value=int(df["age"].max()), value=30)
+            age_group = selected_age_group
+            default_age = min(max(25, min_age), max_age)
+            age = st.slider("Age", min_value=min_age, max_value=max_age, value=default_age)
             marital_label = st.selectbox("Marital Status", sorted(df["marital_label"].unique()))
             state = st.selectbox("State", sorted(df["state"].unique()), index=sorted(df["state"].unique()).index(DEFAULT_STATE))
             zone = st.selectbox("Zone", sorted(df["zone"].unique()))
@@ -1179,6 +1217,7 @@ if "Prediction Lab" in selected_view_set:
                     """,
                     unsafe_allow_html=True,
                 )
+                st.info(category_benchmark_text(df, product_category, df["amount"].quantile(0.75)))
             except Exception as exc:
                 st.error("Prediction could not be completed for the selected values.")
                 st.code(str(exc))
